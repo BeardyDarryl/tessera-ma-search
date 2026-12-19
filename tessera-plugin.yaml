@@ -1,0 +1,71 @@
+# Music search: search Music Assistant from the screen and play what you find. A tile of a Music Assistant player opens
+# a card with a keyboard of its own (Tessera's keyboard is not offered to plugins); the search goes to Music
+# Assistant's own `music_assistant.search` action through the app, and a tap on a result plays it on the tile's player
+# with `music_assistant.play_media`. docs/MANIFEST.md in the tessera-plugins repository has every field.
+id: ma_search
+version: 0.1.0
+# 0.31: keys that light under a finger on a card (ui::takes_taps) and tap_repeats() for fast typing.
+api: "0.31"
+icon: music
+maintainer: BeardyDarryl
+license: MIT
+stage: beta
+topics: [media]
+requires:
+  esphome: 2026.6.2
+boards: any
+flash_kb: 14
+
+permissions:
+  # The search itself, and finding Music Assistant's config entry, which the search action needs. The second one is
+  # asked once per start of the screen, for the domain music_assistant only.
+  ha_commands: ["call_service:music_assistant.search", "config_entries/get"]
+  # A result tapped plays on the tile's player.
+  home_assistant_actions: [music_assistant.play_media]
+
+answers:
+  # The search answers with every kind of item, each a full object with its artists, album and picture: about 600
+  # bytes a track, so only four would fit what a screen may get. The card asks for one kind at a time, so `[*][i]`
+  # reads the i-th item of the one list that is not empty: six results of a name and an artist, about 600 bytes.
+  - command: call_service:music_assistant.search
+    fields:
+      n0: "[*][0].name"
+      a0: "[*][0].artists[0].name"
+      n1: "[*][1].name"
+      a1: "[*][1].artists[0].name"
+      n2: "[*][2].name"
+      a2: "[*][2].artists[0].name"
+      n3: "[*][3].name"
+      a3: "[*][3].artists[0].name"
+      n4: "[*][4].name"
+      a4: "[*][4].artists[0].name"
+      n5: "[*][5].name"
+      a5: "[*][5].artists[0].name"
+
+tiles:
+  - id: search
+    name: tile_name
+    icon: music
+    sizes: { min: 1x1, max: 2x2 }
+    # An icon and two labels, and the tile's entity.
+    memory: 500
+    # The player that plays what is found: a Music Assistant player (only those carry `mass_player_type`). What it
+    # plays now shows under the tile's name.
+    domains: [media_player]
+    has_attributes: [mass_player_type]
+    attributes: [media_title, media_artist]
+    example: tile_example
+    preview: { title: "{name}", value: "{media_title}" }
+    options:
+      - { id: kind, kind: choice, label: kind, hint: kind_hint, default: track,
+          choices: [{ value: track, label: kind_track }, { value: album, label: kind_album },
+                    { value: artist, label: kind_artist }, { value: playlist, label: kind_playlist },
+                    { value: radio, label: kind_radio }] }
+      - { id: library, kind: toggle, label: library, hint: library_hint, default: false }
+      - { id: enqueue, kind: choice, label: enqueue, hint: enqueue_hint, default: play,
+          choices: [{ value: play, label: enqueue_play }, { value: replace, label: enqueue_replace },
+                    { value: next, label: enqueue_next }, { value: add, label: enqueue_add }] }
+
+cards:
+  # The search: what is typed, the kind to search for, a keyboard, and the results to tap.
+  - { id: search, name: card_name, wide: true }

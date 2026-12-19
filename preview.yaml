@@ -1,0 +1,33 @@
+# What tools/preview.py shows (docs/PREVIEW.md in the tessera-plugins repository). The card opens on its keyboard;
+# the results need typing, which the bench does not do.
+tiles:
+  - tile: search
+    name: Music search
+    entity: media_player.living_room
+  - tile: search
+    name: No player yet
+    sizes: [1x1]
+
+states:
+  media_player.living_room:
+    state: playing
+    attributes:
+      friendly_name: Living room
+      mass_player_type: player
+      media_title: Evening Drive
+      media_artist: Nova Coast
+
+cards:
+  - { card: search, entity: media_player.living_room }
+
+commands:
+  "call_service:music_assistant.search":
+    tracks:
+      - { media_type: track, uri: "library://track/1", name: Evening Drive, artists: [{ name: Nova Coast }] }
+      - { media_type: track, uri: "library://track/2", name: Night Bus, artists: [{ name: Nova Coast }] }
+    albums: []
+    artists: []
+    playlists: []
+    radio: []
+  "config_entries/get":
+    - { entry_id: 01JTESTENTRY0000000000000, domain: music_assistant, title: Music Assistant, state: loaded }
