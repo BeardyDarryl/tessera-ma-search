@@ -1,10 +1,10 @@
-# Music search: what a Music Assistant player plays, with its keys, and a search of Music Assistant. The tile steps
-# through up to four players and opens a card with a keyboard of its own (Tessera's keyboard is not offered to
-# plugins); the search goes to Music Assistant's own `music_assistant.search` action through the app, and a tap on a
-# result plays it on the chosen player with `music_assistant.play_media`. docs/MANIFEST.md in the tessera-plugins
-# repository has every field.
+# Music search: what a Music Assistant player plays, with its cover and keys, and a search of Music Assistant. The
+# tile opens a card with a keyboard of its own (Tessera's keyboard is not offered to plugins); the search goes to
+# Music Assistant's own `music_assistant.search` action through the app. A tap on a result plays it on the tile's
+# player, and its + key adds it to the queue, both with `music_assistant.play_media`. docs/MANIFEST.md in the
+# tessera-plugins repository has every field.
 id: ma_search
-version: 0.2.0
+version: 0.3.0
 # 0.31: keys that light under a finger (ui::takes_taps), tap_repeats() and tessera::wish on a tile.
 api: "0.31"
 icon: music
@@ -21,7 +21,7 @@ permissions:
   # The search itself, and finding Music Assistant's config entry, which the search action needs. The second one is
   # asked once per start of the screen, for the domain music_assistant only.
   ha_commands: ["call_service:music_assistant.search", "config_entries/get"]
-  # A result tapped plays on the chosen player; the tile's keys play, pause, skip and set the volume.
+  # A result tapped plays or goes into the queue on the tile's player; the tile's keys play, pause, skip and set the volume.
   home_assistant_actions: [music_assistant.play_media, media_player.media_play_pause, media_player.media_previous_track,
                            media_player.media_next_track, media_player.volume_set]
 
@@ -49,24 +49,19 @@ tiles:
   - id: search
     name: tile_name
     icon: music
-    # Three rows: what plays, the player and Search, and the player's keys.
+    # The cover as wide as the tile, the words and Search under it, the player's keys: a tall tile (2x4) shows the cover
+    # large.
     sizes: { min: 2x2, max: 4x4 }
-    # Two dozen labels and blocks, a place for the cover, and four players of a few texts each.
-    memory: 2400
+    # About twenty labels and blocks, a place for the cover, and a few texts.
+    memory: 1800
     pictures: 1
-    # The first player: a Music Assistant player (only those carry `mass_player_type`). Its cover shows on the tile.
+    # The player: a Music Assistant player (only those carry `mass_player_type`). Its cover shows on the tile.
     domains: [media_player]
     has_attributes: [mass_player_type]
     attributes: [media_title, media_artist, volume_level]
     example: tile_example
     preview: { title: "{name}", value: "{media_title}" }
     options:
-      - { id: player_2, kind: entity, domains: [media_player], attributes: [media_title, media_artist, volume_level],
-          label: player_2, hint: player_hint }
-      - { id: player_3, kind: entity, domains: [media_player], attributes: [media_title, media_artist, volume_level],
-          label: player_3, hint: player_hint }
-      - { id: player_4, kind: entity, domains: [media_player], attributes: [media_title, media_artist, volume_level],
-          label: player_4, hint: player_hint }
       - { id: kind, kind: choice, label: kind, hint: kind_hint, default: track,
           choices: [{ value: track, label: kind_track }, { value: album, label: kind_album },
                     { value: artist, label: kind_artist }, { value: playlist, label: kind_playlist },
@@ -77,5 +72,5 @@ tiles:
                     { value: next, label: enqueue_next }, { value: add, label: enqueue_add }] }
 
 cards:
-  # The search: what is typed, the kind to search for, a keyboard, and the results to tap.
+  # The search: what is typed, the kind to search for, a keyboard, and the results: a tap plays, + adds to the queue.
   - { id: search, name: card_name, wide: true }

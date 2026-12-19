@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+- One player per tile again, so the cover always shows: the Second, Third and Fourth player settings are gone.
+  For another player, place another tile.
+- The cover is as wide as the tile, with the title and artist under it: a tall tile (2x4) shows it large.
+- A + key beside each search result adds it to the end of the queue and keeps the search open, so you can add
+  several. A tap on the result itself still plays it.
+
 ## 0.2.0
 - The tile shows what the player plays, with its cover, and keys for previous, play or pause, next and the
   volume.
