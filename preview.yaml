@@ -6,7 +6,7 @@ tiles:
     entity: media_player.living_room
   - tile: search
     name: No player yet
-    sizes: [1x1]
+    sizes: [2x2]
 
 states:
   media_player.living_room:
@@ -16,6 +16,7 @@ states:
       mass_player_type: player
       media_title: Evening Drive
       media_artist: Nova Coast
+      volume_level: 0.4
 
 cards:
   - { card: search, entity: media_player.living_room }

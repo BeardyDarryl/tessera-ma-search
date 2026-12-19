@@ -1,10 +1,11 @@
-# Music search: search Music Assistant from the screen and play what you find. A tile of a Music Assistant player opens
-# a card with a keyboard of its own (Tessera's keyboard is not offered to plugins); the search goes to Music
-# Assistant's own `music_assistant.search` action through the app, and a tap on a result plays it on the tile's player
-# with `music_assistant.play_media`. docs/MANIFEST.md in the tessera-plugins repository has every field.
+# Music search: what a Music Assistant player plays, with its keys, and a search of Music Assistant. The tile steps
+# through up to four players and opens a card with a keyboard of its own (Tessera's keyboard is not offered to
+# plugins); the search goes to Music Assistant's own `music_assistant.search` action through the app, and a tap on a
+# result plays it on the chosen player with `music_assistant.play_media`. docs/MANIFEST.md in the tessera-plugins
+# repository has every field.
 id: ma_search
-version: 0.1.0
-# 0.31: keys that light under a finger on a card (ui::takes_taps) and tap_repeats() for fast typing.
+version: 0.2.0
+# 0.31: keys that light under a finger (ui::takes_taps), tap_repeats() and tessera::wish on a tile.
 api: "0.31"
 icon: music
 maintainer: BeardyDarryl
@@ -20,43 +21,52 @@ permissions:
   # The search itself, and finding Music Assistant's config entry, which the search action needs. The second one is
   # asked once per start of the screen, for the domain music_assistant only.
   ha_commands: ["call_service:music_assistant.search", "config_entries/get"]
-  # A result tapped plays on the tile's player.
-  home_assistant_actions: [music_assistant.play_media]
+  # A result tapped plays on the chosen player; the tile's keys play, pause, skip and set the volume.
+  home_assistant_actions: [music_assistant.play_media, media_player.media_play_pause, media_player.media_previous_track,
+                           media_player.media_next_track, media_player.volume_set]
 
 answers:
   # The search answers with every kind of item, each a full object with its artists, album and picture: about 600
   # bytes a track, so only four would fit what a screen may get. The card asks for one kind at a time, so `[*][i]`
-  # reads the i-th item of the one list that is not empty: six results of a name and an artist, about 600 bytes.
+  # reads the i-th item of the one list that is not empty. Four results of a name, an artist and the address that
+  # plays exactly that item (`uri`): the twelve fields an answer may map.
   - command: call_service:music_assistant.search
     fields:
       n0: "[*][0].name"
       a0: "[*][0].artists[0].name"
+      u0: "[*][0].uri"
       n1: "[*][1].name"
       a1: "[*][1].artists[0].name"
+      u1: "[*][1].uri"
       n2: "[*][2].name"
       a2: "[*][2].artists[0].name"
+      u2: "[*][2].uri"
       n3: "[*][3].name"
       a3: "[*][3].artists[0].name"
-      n4: "[*][4].name"
-      a4: "[*][4].artists[0].name"
-      n5: "[*][5].name"
-      a5: "[*][5].artists[0].name"
+      u3: "[*][3].uri"
 
 tiles:
   - id: search
     name: tile_name
     icon: music
-    sizes: { min: 1x1, max: 2x2 }
-    # An icon and two labels, and the tile's entity.
-    memory: 500
-    # The player that plays what is found: a Music Assistant player (only those carry `mass_player_type`). What it
-    # plays now shows under the tile's name.
+    # Three rows: what plays, the player and Search, and the player's keys.
+    sizes: { min: 2x2, max: 4x4 }
+    # Two dozen labels and blocks, a place for the cover, and four players of a few texts each.
+    memory: 2400
+    pictures: 1
+    # The first player: a Music Assistant player (only those carry `mass_player_type`). Its cover shows on the tile.
     domains: [media_player]
     has_attributes: [mass_player_type]
-    attributes: [media_title, media_artist]
+    attributes: [media_title, media_artist, volume_level]
     example: tile_example
     preview: { title: "{name}", value: "{media_title}" }
     options:
+      - { id: player_2, kind: entity, domains: [media_player], attributes: [media_title, media_artist, volume_level],
+          label: player_2, hint: player_hint }
+      - { id: player_3, kind: entity, domains: [media_player], attributes: [media_title, media_artist, volume_level],
+          label: player_3, hint: player_hint }
+      - { id: player_4, kind: entity, domains: [media_player], attributes: [media_title, media_artist, volume_level],
+          label: player_4, hint: player_hint }
       - { id: kind, kind: choice, label: kind, hint: kind_hint, default: track,
           choices: [{ value: track, label: kind_track }, { value: album, label: kind_album },
                     { value: artist, label: kind_artist }, { value: playlist, label: kind_playlist },

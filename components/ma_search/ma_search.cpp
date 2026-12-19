@@ -9,7 +9,15 @@ namespace esphome::ma_search {
 using tessera::Font;
 namespace ui = tessera::ui;
 
-static constexpr uint32_t ICON_MUSIC = 0xF075A;  // music, of Tessera's set
+// Icons of Tessera's set.
+static constexpr uint32_t ICON_MUSIC = 0xF075A;          // music
+static constexpr uint32_t ICON_PLAY = 0xF040A;           // play
+static constexpr uint32_t ICON_PAUSE = 0xF03E4;          // pause
+static constexpr uint32_t ICON_PREVIOUS = 0xF04AE;       // skip-previous
+static constexpr uint32_t ICON_NEXT = 0xF04AD;           // skip-next
+static constexpr uint32_t ICON_MINUS = 0xF0374;          // minus
+static constexpr uint32_t ICON_PLUS = 0xF0415;           // plus
+static constexpr uint32_t ICON_NEXT_PLAYER = 0xF0142;    // chevron-right
 
 // The kinds Music Assistant searches, in the order the kind key steps through them; each a key of part "screen".
 static const char *const KINDS[] = {"track", "album", "artist", "playlist", "radio"};
@@ -25,75 +33,247 @@ static void copy(char *to, size_t size, const char *from) {
   snprintf(to, size, "%s", from ? from : "");
 }
 
-// ---- The tile: the player, and what it plays; a tap opens the search ----
-class SearchTile : public tessera::Tile {
+// ---- The tile: what a player plays, its keys, a key that steps through the players, and Search ----
+//
+// From the top: the cover (a music icon where there is none) with the title and the artist beside it; a row with the
+// player's name, a key that goes on to the next player, and Search; a row of keys: previous, play or pause, next, and
+// the volume down and up. The players are the tile's own entity and up to three more of its options. Home Assistant's
+// cover reaches a plugin only for the tile's own entity, so the others show the icon.
+class PlayerTile : public tessera::Tile {
  public:
-  explicit SearchTile(MaSearch *plugin) : plugin_(plugin) {}
+  explicit PlayerTile(MaSearch *plugin) : plugin_(plugin) {}
 
   void create(const tessera::TileContext &c) override {
     width_ = c.width;
     height_ = c.height;
     tile_ = c.tile;
-    copy(entity_, sizeof(entity_), c.entity);
-    copy(name_, sizeof(name_), c.name);
     copy(kind_, sizeof(kind_), c.options["kind"] | "track");
     copy(enqueue_, sizeof(enqueue_), c.options["enqueue"] | "play");
     library_ = c.options["library"] | false;
+    // The players: the tile's own, then the options in their order, each only once.
+    count_ = 0;
+    add_player(c.entity, "");
+    for (const char *option : EXTRA) {
+      JsonVariantConst v = c.options[option];
+      add_player(v.is<const char *>() ? v.as<const char *>() : "", option);
+    }
 
-    icon_ = ui::label(c.parent, Font::ICON, theme::ACCENT);
-    ui::set_text(icon_, ui::icon(ICON_MUSIC));
-    lv_obj_set_pos(icon_, 0, 0);
-    const int title_h = ui::line_height(Font::TITLE), sub_h = ui::line_height(Font::BODY);
+    const int g = ui::px(6);
+    int key_h = std::max(ui::mm(8), ui::line_height(Font::BODY_LARGE) + ui::px(8));
+    key_h = std::max(1, std::min(key_h, (height_ - 2 * g) / 3));
+    const int info_h = std::max(1, height_ - 2 * key_h - 2 * g);
+
+    // The cover: a music icon on the card, and over it the place, which shows nothing until its picture is there.
+    int text_x = 0;
+    const int side = std::min(info_h, width_ / 3);
+    if (side >= ui::mm(8)) {
+      art_icon_ = ui::label(c.parent, Font::ICON, theme::MUTED);
+      ui::set_text(art_icon_, ui::icon(ICON_MUSIC));
+      lv_obj_set_width(art_icon_, side);
+      lv_obj_set_style_text_align(art_icon_, LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_pos(art_icon_, 0, (side - ui::line_height(Font::ICON)) / 2);
+      if (ui::pictures()) {
+        cover_ = ui::picture(c.parent, tessera::Placeholder::NONE);
+        lv_obj_set_size(cover_, side, side);
+        lv_obj_set_pos(cover_, 0, 0);
+      }
+      text_x = side + g;
+    }
+    const int text_w = std::max(1, width_ - text_x);
+    const int title_h = ui::line_height(Font::TITLE), artist_h = ui::line_height(Font::BODY);
+    const int text_y = std::max(0, (std::min(info_h, side > 0 ? side : info_h) - title_h - artist_h) / 2);
     title_ = ui::label(c.parent, Font::TITLE, theme::INK);
-    lv_obj_set_width(title_, width_);
-    sub_ = ui::label(c.parent, Font::BODY, theme::MUTED);
-    lv_obj_set_width(sub_, width_);
-    // The name and the line under it at the bottom; on a tile too low for the three, the icon gives way.
-    const bool room = ui::line_height(Font::ICON) + title_h + sub_h <= height_;
-    if (!room) lv_obj_add_flag(icon_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_pos(sub_, 0, height_ - sub_h);
-    lv_obj_set_pos(title_, 0, height_ - sub_h - title_h);
-    ui::set_text(title_, name_[0] ? std::string(name_) : std::string(plugin_->text("search")));
-    ui::marquee(sub_);
+    lv_obj_set_pos(title_, text_x, text_y);
+    lv_obj_set_width(title_, text_w);
+    ui::marquee(title_);
+    artist_ = ui::label(c.parent, Font::BODY, theme::MUTED);
+    lv_obj_set_pos(artist_, text_x, text_y + title_h);
+    lv_obj_set_width(artist_, text_w);
+
+    // The row of the player and Search.
+    row1_y_ = info_h + g;
+    key_h_ = key_h;
+    search_w_ = std::min(width_ / 3, ui::text_width(plugin_->text("key_search"), Font::BODY_LARGE) + ui::px(24));
+    search_x_ = width_ - search_w_;
+    player_w_ = std::max(1, search_x_ - g);
+    player_key_ = ui::block(c.parent, theme::BUTTON);
+    lv_obj_set_pos(player_key_, 0, row1_y_);
+    lv_obj_set_size(player_key_, player_w_, key_h);
+    ui::takes_taps(player_key_);
+    const int arrow_w = ui::line_height(Font::ICON_SMALL) + ui::px(8);
+    player_name_ = ui::label(c.parent, Font::BODY_LARGE, theme::INK);
+    lv_obj_set_pos(player_name_, ui::px(10), row1_y_ + (key_h - ui::line_height(Font::BODY_LARGE)) / 2);
+    lv_obj_set_width(player_name_, std::max(1, player_w_ - ui::px(10) - arrow_w));
+    player_next_ = ui::label(c.parent, Font::ICON_SMALL, theme::MUTED);
+    ui::set_text(player_next_, ui::icon(ICON_NEXT_PLAYER));
+    lv_obj_set_pos(player_next_, player_w_ - arrow_w, row1_y_ + (key_h - ui::line_height(Font::ICON_SMALL)) / 2);
+    search_key_ = ui::block(c.parent, theme::ACCENT);
+    lv_obj_set_pos(search_key_, search_x_, row1_y_);
+    lv_obj_set_size(search_key_, search_w_, key_h);
+    ui::takes_taps(search_key_);
+    search_label_ = ui::label(c.parent, Font::BODY_LARGE, theme::ON_ACCENT);
+    lv_obj_set_width(search_label_, search_w_);
+    lv_obj_set_style_text_align(search_label_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(search_label_, search_x_, row1_y_ + (key_h - ui::line_height(Font::BODY_LARGE)) / 2);
+    ui::set_text(search_label_, plugin_->text("key_search"));
+
+    // The row of the player's keys: five where each is at least 7 mm across, else the volume keys give way.
+    row2_y_ = row1_y_ + key_h + g;
+    controls_ = (width_ - 4 * g) / 5 >= ui::mm(7) ? 5 : 3;
+    control_w_ = std::max(1, (width_ - (controls_ - 1) * g) / controls_);
+    static const uint32_t ICONS[5] = {ICON_PREVIOUS, ICON_PLAY, ICON_NEXT, ICON_MINUS, ICON_PLUS};
+    for (int i = 0; i < controls_; ++i) {
+      const int x = i * (control_w_ + g);
+      control_[i] = ui::block(c.parent, theme::BUTTON);
+      lv_obj_set_pos(control_[i], x, row2_y_);
+      lv_obj_set_size(control_[i], control_w_, key_h);
+      ui::takes_taps(control_[i]);
+      control_icon_[i] = ui::label(c.parent, Font::ICON_SMALL, theme::INK);
+      lv_obj_set_width(control_icon_[i], control_w_);
+      lv_obj_set_style_text_align(control_icon_[i], LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_pos(control_icon_[i], x, row2_y_ + (key_h - ui::line_height(Font::ICON_SMALL)) / 2);
+      ui::set_text(control_icon_[i], ui::icon(ICONS[i]));
+    }
   }
 
   void on_state(JsonObjectConst data) override {
-    std::string line;
-    if (!entity_[0] || !data["state"].is<const char *>()) {
-      line = plugin_->text("no_player");
-    } else {
-      const std::string title = data["attributes"]["media_title"] | "";
-      const std::string artist = data["attributes"]["media_artist"] | "";
-      const std::string state = data["state"] | "";
-      if (!title.empty() && (state == "playing" || state == "paused"))
-        line = artist.empty() ? title : tessera::fill(tessera::fill(plugin_->text("now"), "title", title).c_str(),
-                                                      "artist", artist);
-      else
-        line = data["name"] | "";
+    for (int i = 0; i < count_; ++i) {
+      Player &p = players_[i];
+      JsonObjectConst e = p.option[0] ? data["entities"][p.option].as<JsonObjectConst>() : data;
+      const char *state = e["state"] | "";
+      p.known = state[0] != '\0';
+      copy(p.state, sizeof(p.state), state);
+      copy(p.name, sizeof(p.name), e["name"] | p.entity);
+      copy(p.title, sizeof(p.title), e["attributes"]["media_title"] | "");
+      copy(p.artist, sizeof(p.artist), e["attributes"]["media_artist"] | "");
+      p.volume = e["attributes"]["volume_level"] | -1.0f;
     }
-    ui::set_text(sub_, line);
+    paint();
   }
 
   void on_theme() override {
-    ui::set_color(icon_, theme::ACCENT);
+    if (art_icon_) ui::set_color(art_icon_, theme::MUTED);
     ui::set_color(title_, theme::INK);
-    ui::set_color(sub_, theme::MUTED);
+    ui::set_color(artist_, theme::MUTED);
+    lv_obj_set_style_bg_color(player_key_, ui::color(theme::BUTTON), 0);
+    ui::set_color(player_name_, theme::INK);
+    ui::set_color(player_next_, theme::MUTED);
+    lv_obj_set_style_bg_color(search_key_, ui::color(theme::ACCENT), 0);
+    ui::set_color(search_label_, theme::ON_ACCENT);
+    for (int i = 0; i < controls_; ++i) {
+      lv_obj_set_style_bg_color(control_[i], ui::color(theme::BUTTON), 0);
+      ui::set_color(control_icon_[i], theme::INK);
+    }
   }
 
+  // The volume keys take every tap, however fast: each is a step of a wish, and the steps add up.
+  bool tap_repeats() override { return control_at(tessera::tap_point()) >= 3; }
+
   void on_tap() override {
-    copy(plugin_->kind_, sizeof(plugin_->kind_), kind_);
-    copy(plugin_->enqueue_, sizeof(plugin_->enqueue_), enqueue_);
-    plugin_->library_ = library_;
-    tessera::open_card(plugin_->plugin_id(), "search", entity_, tile_);
+    const tessera::Point p = tessera::tap_point();
+    if (p.y >= row1_y_ && p.y < row1_y_ + key_h_) {
+      if (p.x >= search_x_) open_search();
+      else if (p.x < player_w_ && count_ > 1) {
+        // Another player shows: a choice of this tile, not a value of Home Assistant, so it is painted at once.
+        selected_ = (selected_ + 1) % count_;
+        paint();
+      }
+      return;
+    }
+    const int key = control_at(p);
+    if (key < 0) {
+      open_search();
+      return;
+    }
+    if (!count_) return;
+    const Player &pl = players_[selected_];
+    if (!pl.known) return;
+    switch (key) {
+      case 0: tessera::action("media_player.media_previous_track", pl.entity); break;
+      case 1: tessera::wish(pl.entity, tessera::Wish::PLAYING, strcmp(pl.state, "playing") == 0 ? "0" : "1"); break;
+      case 2: tessera::action("media_player.media_next_track", pl.entity); break;
+      case 3:
+      case 4: {
+        if (pl.volume < 0) return;
+        int percent = static_cast<int>(pl.volume * 100.0f + 0.5f) + (key == 4 ? VOLUME_STEP : -VOLUME_STEP);
+        percent = std::max(0, std::min(100, percent));
+        char value[8];
+        snprintf(value, sizeof(value), "%d", percent);
+        tessera::wish(pl.entity, tessera::Wish::VOLUME, value);
+        break;
+      }
+    }
   }
 
  private:
+  struct Player {
+    char entity[96], option[12], state[16], name[52], title[52], artist[52];
+    float volume;
+    bool known;
+  };
+  static constexpr const char *EXTRA[3] = {"player_2", "player_3", "player_4"};
+  static constexpr int VOLUME_STEP = 5;
+
+  void add_player(const char *entity, const char *option) {
+    if (!entity || !entity[0] || count_ >= 4) return;
+    for (int i = 0; i < count_; ++i)
+      if (strcmp(players_[i].entity, entity) == 0) return;
+    Player &p = players_[count_++];
+    p = Player{};
+    copy(p.entity, sizeof(p.entity), entity);
+    copy(p.option, sizeof(p.option), option);
+    copy(p.name, sizeof(p.name), entity);
+    p.volume = -1.0f;
+  }
+
+  int control_at(const tessera::Point &p) const {
+    if (p.y < row2_y_ || p.y >= row2_y_ + key_h_ || p.x < 0) return -1;
+    const int i = p.x / (control_w_ + ui::px(6));
+    return i < controls_ ? i : -1;
+  }
+
+  void open_search() {
+    copy(plugin_->kind_, sizeof(plugin_->kind_), kind_);
+    copy(plugin_->enqueue_, sizeof(plugin_->enqueue_), enqueue_);
+    plugin_->library_ = library_;
+    tessera::open_card(plugin_->plugin_id(), "search", count_ ? std::string(players_[selected_].entity) : "", tile_);
+  }
+
+  void paint() {
+    if (!count_) {
+      ui::set_text(title_, plugin_->text("no_player"));
+      ui::set_text(artist_, "");
+      ui::set_text(player_name_, "");
+      if (cover_) ui::set_picture(cover_, "", tessera::Fit::COVER);
+      return;
+    }
+    if (selected_ >= count_) selected_ = 0;
+    const Player &p = players_[selected_];
+    const bool on = strcmp(p.state, "playing") == 0 || strcmp(p.state, "paused") == 0;
+    ui::set_text(title_, on && p.title[0] ? std::string(p.title) : std::string(plugin_->text("nothing_playing")));
+    ui::set_text(artist_, on ? p.artist : "");
+    ui::set_text(player_name_, p.name);
+    lv_obj_set_style_opa(player_next_, count_ > 1 ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    if (controls_ > 1)
+      ui::set_text(control_icon_[1], ui::icon(strcmp(p.state, "playing") == 0 ? ICON_PAUSE : ICON_PLAY));
+    // Home Assistant's cover of the tile's own player; for another player none, and the icon under it shows.
+    if (cover_) ui::set_picture(cover_, selected_ == 0 && on ? "cover:" + std::string(p.entity) : "", tessera::Fit::COVER);
+  }
+
   MaSearch *plugin_;
   int width_ = 0, height_ = 0, tile_ = -1;
-  char entity_[96] = "", name_[64] = "", kind_[12] = "", enqueue_[12] = "";
+  int row1_y_ = 0, row2_y_ = 0, key_h_ = 0, search_x_ = 0, search_w_ = 0, player_w_ = 0;
+  int controls_ = 0, control_w_ = 0;
+  char kind_[12] = "", enqueue_[12] = "";
   bool library_ = false;
-  lv_obj_t *icon_{}, *title_{}, *sub_{};
+  Player players_[4]{};
+  int count_ = 0, selected_ = 0;
+  lv_obj_t *art_icon_{}, *cover_{}, *title_{}, *artist_{};
+  lv_obj_t *player_key_{}, *player_name_{}, *player_next_{}, *search_key_{}, *search_label_{};
+  lv_obj_t *control_[5]{}, *control_icon_[5]{};
 };
+
+constexpr const char *PlayerTile::EXTRA[3];
 
 // ---- The card: a field, a kind key, a keyboard of its own, and the results ----
 //
@@ -249,13 +429,15 @@ class SearchCard : public tessera::Card {
     JsonObjectConst result = m["result"];
     found_ = 0;
     for (int i = 0; i < MAX_ROWS; ++i) {
-      char n[4], a[4];
+      char n[4], a[4], u[4];
       snprintf(n, sizeof(n), "n%d", i);
       snprintf(a, sizeof(a), "a%d", i);
+      snprintf(u, sizeof(u), "u%d", i);
       const char *name = result[n] | "";
       if (!name[0]) continue;
       copy(results_[found_].name, sizeof(results_[found_].name), name);
       copy(results_[found_].artist, sizeof(results_[found_].artist), result[a] | "");
+      copy(results_[found_].uri, sizeof(results_[found_].uri), result[u] | "");
       ++found_;
     }
     paint_results();
@@ -273,9 +455,12 @@ class SearchCard : public tessera::Card {
     lv_obj_t *block, *name, *artist;
   };
   struct Result {
-    char name[52], artist[52];
+    char name[52], artist[52], uri[52];
   };
-  static constexpr int MAX_ROWS = 6;
+  // Four results of a name, an artist and an address: the twelve fields an answer may map.
+  static constexpr int MAX_ROWS = 4;
+  // A text reaches the screen cut at 48 bytes: an address that long may be cut, and names another item or none.
+  static constexpr size_t WHOLE_BELOW = 48;
   static constexpr size_t MAX_QUERY = 40;
   // The keys that type, row by row: 10, 9 and 7, on the letters' page and the digits' page.
   static constexpr const char *LETTER_ROWS[3] = {"QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"};
@@ -486,14 +671,20 @@ class SearchCard : public tessera::Card {
       note(plugin_->text("no_player"));
       return;
     }
-    // By name, with the artist where it helps Music Assistant find the one meant: the search's own address of an item
-    // can be longer than a text the screen gets.
+    // The item itself by the address the search gave it (spotify://playlist/...), so Music Assistant plays exactly
+    // what was tapped. Only when that address may have been cut on its way here, by name, with the artist where it
+    // helps Music Assistant find the one meant.
     const char *kind = KINDS[kind_];
+    const Result &r = results_[i];
     JsonDocument fields;
-    fields["media_id"] = results_[i].name;
+    const size_t uri_len = strlen(r.uri);
+    if (uri_len && uri_len < WHOLE_BELOW && strstr(r.uri, "://")) {
+      fields["media_id"] = r.uri;
+    } else {
+      fields["media_id"] = r.name;
+      if (r.artist[0] && (strcmp(kind, "track") == 0 || strcmp(kind, "album") == 0)) fields["artist"] = r.artist;
+    }
     fields["media_type"] = kind;
-    if (results_[i].artist[0] && (strcmp(kind, "track") == 0 || strcmp(kind, "album") == 0))
-      fields["artist"] = results_[i].artist;
     if (plugin_->enqueue_[0]) fields["enqueue"] = plugin_->enqueue_;
     if (tessera::action("music_assistant.play_media", player_, fields.as<JsonVariantConst>()))
       tessera::close_card();
@@ -532,7 +723,7 @@ constexpr const char *SearchCard::DIGIT_ROWS[3];
 // ---- The plugin ----
 
 void MaSearch::setup() {
-  add_tile("search", [this]() { return new SearchTile(this); });
+  add_tile("search", [this]() { return new PlayerTile(this); });
   add_card("search", [this]() { return new SearchCard(this); }, true);
 }
 
